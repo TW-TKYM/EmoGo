@@ -1,17 +1,23 @@
 # EmoGo
 
-EmoGo is an Expo Android app with a FastAPI backend and MongoDB Atlas storage. The app records vlog text, a selected sentiment, and GPS coordinates only when the user explicitly requests a location save.
+EmoGo is an Expo Android app with a FastAPI backend and MongoDB Atlas storage. It collects three types of records:
+
+- **Sentiments:** a user-submitted mood, intensity (1-5), optional note, and timestamp.
+- **Vlogs:** a camera-recorded video with the camera configured to stop after one second. The video is kept on the phone and uploaded to MongoDB GridFS.
+- **GPS:** latitude and longitude collected only after the user explicitly starts background tracking and grants location permissions. Android displays a foreground-service notification while tracking.
+
+The app first stores records in on-device SQLite and attempts to sync them immediately. Failed uploads remain on the device and can be retried from the **資料與同步** tab.
 
 ## 1. Configure and run the backend locally
 
 Use Python 3.11 or newer. In PowerShell:
 
 ```powershell
-Set-Location "$HOME\Downloads\Code\Python\HW10\backend"
+Set-Location "$HOME\Downloads\Code\Python\EmoGo\backend"
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
@@ -25,19 +31,25 @@ uvicorn main:app --reload
 
 Check `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/docs`. The collections and timestamp indexes are created when the backend starts.
 
-The API accepts `POST /api/vlogs`, `POST /api/sentiments`, and `POST /api/gps`. Data is timestamped by the server in UTC. The public review and download page is `/export`; CSV and JSON files are at `/export/vlogs.csv`, `/export/sentiments.csv`, and `/export/gps.csv`.
+The API accepts `POST /api/sentiments` and `POST /api/gps` as JSON, and `POST /api/vlogs` as multipart form data containing a video, `duration_seconds=1`, and an optional caption. GPS records include `captured_at`; every record also receives a server-side UTC `created_at`.
+
+The public review and download page is `/export`. It displays all three collections, plays vlog videos, and links to CSV and JSON downloads at `/export/vlogs.csv`, `/export/sentiments.csv`, `/export/gps.csv` and their `.json` equivalents.
 
 ## 2. Run the Expo app
 
-Deploy the backend to a public HTTPS host first. Set `EXPO_PUBLIC_API_URL` to the backend base URL in `HW10/.env` (copy `.env.example` as a starting point), then from the Expo project directory:
+Deploy the backend to a public HTTPS host first. Set `EXPO_PUBLIC_API_URL` to the backend base URL in the project-root `.env` (the `.env.example` file is a template):
 
 ```powershell
-Set-Location "$HOME\Downloads\Code\Python\HW10"
+Set-Location "$HOME\Downloads\Code\Python\EmoGo"
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 npm install
 npx expo start
 ```
 
-Do not use `localhost` in the installed phone app. Do not put the MongoDB URI in Expo configuration; only the backend should connect to Atlas.
+Do not use `localhost` in the installed phone app. Do not put the MongoDB URI in Expo configuration; only the backend should connect to Atlas. Camera recording and background GPS require an installed development/preview build; Expo Go is not sufficient to validate background location behavior.
+
+In the app, submit a sentiment questionnaire, use the camera to record a vlog, and explicitly start/stop background GPS. Location sampling uses approximately 15-minute and 50-meter thresholds, but Android and device power-management policies can delay or omit background updates. Verify the behavior on the target phone.
 
 ## 3. Deploy the backend
 
@@ -49,7 +61,7 @@ The `/export` page and record-submission APIs are intentionally unauthenticated 
 
 ## 4. Collect records and build an Android APK
 
-Submit at least three real test records for **each** type: vlogs, sentiments, and GPS. For each type, ensure the latest timestamp minus the earliest timestamp is greater than 12 hours. Start collecting early, use genuine test interactions, and check the timestamps on `/export`.
+The assignment requires at least three records of **each** type: vlogs, sentiments, and GPS. For each type independently, the latest timestamp must be more than 12 hours after the earliest timestamp. Start collecting early, use genuine test interactions, and check the timestamps and record counts on `/export`. Keep background GPS explicitly enabled only while you are comfortable collecting and sharing your location.
 
 From the Expo project directory, log in to EAS and configure the project:
 
@@ -67,4 +79,4 @@ npx eas-cli@latest build --platform android --profile preview
 
 `EXPO_PUBLIC_API_URL` is embedded in the app, so it must contain only the public API URL, never a secret.
 
-Test the EAS install link on an Android phone. Submit the APK link, the public `/export` URL, and a ZIP containing the source code. Exclude `.env`, credentials, and `node_modules`.
+Install the EAS APK on an Android phone and test camera recording, permission prompts, GPS start/stop, offline retry, and the public export page. The camera API sets a one-second maximum duration; verify the saved clip on the target device rather than assuming every camera/OS combination produces an identical media duration. Submit the Expo APK link, the public `/export` URL, and a ZIP containing the frontend and backend source. Exclude `.env`, credentials, and `node_modules`.

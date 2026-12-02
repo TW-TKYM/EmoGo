@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "HW10",
+    "name": "EmoGo",
     "slug": "HW10",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -26,13 +26,38 @@
     "plugins": [
       "expo-router",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "EmoGo 僅在你使用 App 時使用位置資訊。",
+          "locationAlwaysAndWhenInUsePermission": "只有在你明確啟動追蹤後，EmoGo 才會於背景記錄位置。",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "只有在你錄製 1 秒 vlog 時，EmoGo 才會使用相機。",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
-      ]
+      ],
+      "expo-image"
     ],
     "experiments": {
       "typedRoutes": true,

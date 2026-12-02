@@ -5,41 +5,37 @@ import html
 import io
 import json
 import os
+from urllib.parse import quote
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
+from bson import ObjectId
+from bson.errors import InvalidId
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
+from gridfs import AsyncGridFSBucket
+from gridfs.errors import NoFile
 from pydantic import BaseModel, Field, field_validator
 from pymongo import ASCENDING, AsyncMongoClient
+from pymongo.errors import PyMongoError
 
 load_dotenv()
 
 COLLECTION_FIELDS = {
-    "vlogs": ("text",),
-    "sentiments": ("mood", "note"),
-    "gps": ("latitude", "longitude", "accuracy_meters"),
+    "vlogs": ("caption", "duration_seconds", "video_url"),
+    "sentiments": ("mood", "intensity", "note"),
+    "gps": ("latitude", "longitude", "accuracy_meters", "captured_at"),
 }
-
-
-class VlogCreate(BaseModel):
-    text: Annotated[str, Field(min_length=1, max_length=5000)]
-
-    @field_validator("text")
-    @classmethod
-    def strip_text(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("Vlog text must not be blank.")
-        return value
+MAX_VLOG_BYTES = 8 * 1024 * 1024
 
 
 class SentimentCreate(BaseModel):
     mood: Literal["happy", "calm", "sad", "anxious", "angry", "neutral"]
+    intensity: Annotated[int, Field(ge=1, le=5)] = 3
     note: Annotated[str, Field(max_length=500)] = ""
 
     @field_validator("note")
@@ -54,6 +50,15 @@ class GPSCreate(BaseModel):
     accuracy_meters: Annotated[
         float, Field(ge=0, le=100000, allow_inf_nan=False)
     ] = 0
+    captured_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class VlogMetadata(BaseModel):
+    id: str
+    caption: str
+    duration_seconds: int
+    video_url: str
+    created_at: datetime
 
 
 class RecordCreated(BaseModel):
@@ -72,6 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await client.admin.command("ping")
         app.state.mongo_client = client
         app.state.db = client[os.getenv("MONGODB_DATABASE", "emogo")]
+        app.state.vlog_bucket = AsyncGridFSBucket(app.state.db, bucket_name="vlogs")
         for collection_name in COLLECTION_FIELDS:
             await app.state.db[collection_name].create_index(
                 [("created_at", ASCENDING)]
@@ -98,7 +104,7 @@ app.add_middleware(
 async def insert_record(
     request: Request,
     collection_name: str,
-    values: dict[str, str | float],
+    values: dict[str, object],
 ) -> RecordCreated:
     created_at = datetime.now(timezone.utc)
     result = await request.app.state.db[collection_name].insert_one(
@@ -115,11 +121,57 @@ async def health(request: Request) -> dict[str, str]:
 
 @app.post(
     "/api/vlogs",
-    response_model=RecordCreated,
+    response_model=VlogMetadata,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_vlog(payload: VlogCreate, request: Request) -> RecordCreated:
-    return await insert_record(request, "vlogs", {"text": payload.text})
+async def create_vlog(
+    request: Request,
+    video: Annotated[UploadFile, File()],
+    duration_seconds: Annotated[int, Form()],
+    caption: Annotated[str, Form(max_length=500)] = "",
+) -> VlogMetadata:
+    if duration_seconds != 1:
+        raise HTTPException(status_code=422, detail="Vlog videos must be 1 second.")
+    if not video.content_type or not video.content_type.startswith("video/"):
+        raise HTTPException(status_code=415, detail="A video file is required.")
+
+    content = await video.read(MAX_VLOG_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=422, detail="The video file is empty.")
+    if len(content) > MAX_VLOG_BYTES:
+        raise HTTPException(status_code=413, detail="Video must be 8 MB or smaller.")
+
+    created_at = datetime.now(timezone.utc)
+    filename = video.filename or "vlog.mp4"
+    upload = request.app.state.vlog_bucket.open_upload_stream(
+        filename,
+        metadata={"contentType": video.content_type, "durationSeconds": 1},
+    )
+    await upload.write(content)
+    await upload.close()
+
+    video_id = str(upload._id)
+    record = {
+        "caption": caption.strip(),
+        "duration_seconds": 1,
+        "video_id": video_id,
+        "content_type": video.content_type,
+        "size_bytes": len(content),
+        "created_at": created_at,
+    }
+    try:
+        await request.app.state.db["vlogs"].insert_one(record)
+    except PyMongoError:
+        await request.app.state.vlog_bucket.delete(ObjectId(video_id))
+        raise
+
+    return VlogMetadata(
+        id=video_id,
+        caption=record["caption"],
+        duration_seconds=1,
+        video_url=f"/media/{quote(video_id)}",
+        created_at=created_at,
+    )
 
 
 @app.post(
@@ -134,7 +186,11 @@ async def create_sentiment(
     return await insert_record(
         request,
         "sentiments",
-        {"mood": payload.mood, "note": payload.note},
+        {
+            "mood": payload.mood,
+            "intensity": payload.intensity,
+            "note": payload.note,
+        },
     )
 
 
@@ -151,6 +207,7 @@ async def create_gps(payload: GPSCreate, request: Request) -> RecordCreated:
             "latitude": payload.latitude,
             "longitude": payload.longitude,
             "accuracy_meters": payload.accuracy_meters,
+            "captured_at": payload.captured_at,
         },
     )
 
@@ -165,6 +222,9 @@ def export_value(record: dict[str, object], key: str) -> str:
     value = record.get(key, "")
     if key == "_id":
         return str(value)
+    if key == "video_url":
+        video_id = record.get("video_id")
+        return f"/media/{quote(str(video_id))}" if video_id else ""
     if isinstance(value, datetime):
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
@@ -190,11 +250,20 @@ async def export_page(request: Request) -> HTMLResponse:
         headings = "".join(f"<th>{html.escape(column)}</th>" for column in columns)
         rows = []
         for record in records:
-            cells = "".join(
-                f"<td>{html.escape(export_value(record, column))}</td>"
-                for column in columns
-            )
-            rows.append(f"<tr>{cells}</tr>")
+            cells = []
+            for column in columns:
+                value = export_value(record, column)
+                if column == "video_url" and value:
+                    safe_url = html.escape(value, quote=True)
+                    cell = (
+                        f'<video controls preload="metadata" width="240" '
+                        f'src="{safe_url}"></video><br>'
+                        f'<a href="{safe_url}?download=1">下載影片</a>'
+                    )
+                else:
+                    cell = html.escape(value)
+                cells.append(f"<td>{cell}</td>")
+            rows.append(f"<tr>{''.join(cells)}</tr>")
         table_body = "".join(rows) or (
             f'<tr><td colspan="{len(columns)}">尚無資料</td></tr>'
         )
@@ -229,6 +298,33 @@ async def export_page(request: Request) -> HTMLResponse:
         <p>此頁面列出所有已收集紀錄。時間以 UTC 儲存並顯示。</p>
         {body}
         </body></html>"""
+    )
+
+
+@app.get("/media/{video_id}")
+async def get_vlog_video(
+    video_id: str,
+    request: Request,
+    download: bool = False,
+) -> Response:
+    try:
+        object_id = ObjectId(video_id)
+        grid_file = await request.app.state.vlog_bucket.open_download_stream(object_id)
+    except (InvalidId, NoFile):
+        raise HTTPException(status_code=404, detail="Vlog video not found.")
+
+    content = await grid_file.read()
+    media_type = (
+        grid_file.metadata.get("contentType", "application/octet-stream")
+        if grid_file.metadata
+        else "application/octet-stream"
+    )
+    disposition = "attachment" if download else "inline"
+    safe_name = quote(os.path.basename(grid_file.filename))
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{safe_name}"},
     )
 
 
