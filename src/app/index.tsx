@@ -1,4 +1,4 @@
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { CameraView, useCameraPermissions, type CameraType } from "expo-camera";
 import * as Notifications from "expo-notifications";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -36,6 +36,7 @@ type Notice = { kind: "success" | "error"; message: string } | null;
 export default function HomeScreen() {
   const cameraRef = useRef<CameraView>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [cameraFacing, setCameraFacing] = useState<CameraType>("front");
   const [mood, setMood] = useState<Mood>("happy");
   const [intensity, setIntensity] = useState(3);
   const [moodNote, setMoodNote] = useState("");
@@ -232,14 +233,25 @@ export default function HomeScreen() {
             <>
               <CameraView
                 ref={cameraRef}
+                facing={cameraFacing}
                 mode="video"
                 videoQuality="480p"
                 mute
                 style={styles.camera}
                 onCameraReady={() => setCameraReady(true)}
-                onMountError={(event) =>
-                  setNotice({ kind: "error", message: `相機無法啟動：${event.message}` })
-                }
+                onMountError={(event) => {
+                  setCameraReady(false);
+                  setNotice({ kind: "error", message: `相機無法啟動：${event.message}` });
+                }}
+              />
+              <ActionButton
+                title={cameraFacing === "front" ? "切換至後置鏡頭" : "切換至前置鏡頭"}
+                disabled={recording}
+                secondary
+                onPress={() => {
+                  setCameraReady(false);
+                  setCameraFacing((current) => (current === "front" ? "back" : "front"));
+                }}
               />
               <ActionButton
                 title={recording ? "錄影中，請保持相機開啟…" : "開始錄製 1 秒"}

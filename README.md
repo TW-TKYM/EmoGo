@@ -3,7 +3,7 @@
 EmoGo is an Expo Android app with a FastAPI backend and MongoDB Atlas storage. It collects three types of records:
 
 - **Sentiments:** a user-submitted mood, intensity (1-5), optional note, and timestamp.
-- **Vlogs:** a camera-recorded video with the camera configured to stop after one second. The video is kept on the phone and uploaded to MongoDB GridFS.
+- **Vlogs:** a camera-recorded video using the front camera by default, with an option to switch to the rear camera. Recording requests a one-second maximum duration. The video is kept on the phone and uploaded to MongoDB GridFS.
 - **GPS:** latitude and longitude collected only after the user explicitly starts background tracking and grants location permissions. Android displays a foreground-service notification while tracking.
 
 The app first stores records in on-device SQLite and attempts to sync them immediately. Failed uploads remain on the device and can be retried from the **資料與同步** tab.
