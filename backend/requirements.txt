@@ -1,0 +1,5 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+pymongo>=4.13,<5
+dnspython>=2.7,<3
+python-dotenv>=1,<2

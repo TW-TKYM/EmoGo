@@ -1,56 +1,70 @@
-# Welcome to your Expo app 👋
+# EmoGo
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+EmoGo is an Expo Android app with a FastAPI backend and MongoDB Atlas storage. The app records vlog text, a selected sentiment, and GPS coordinates only when the user explicitly requests a location save.
 
-## Get started
+## 1. Configure and run the backend locally
 
-1. Install dependencies
+Use Python 3.11 or newer. In PowerShell:
 
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```powershell
+Set-Location "$HOME\Downloads\Code\Python\HW10\backend"
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+In `backend/.env`, replace the example `MONGODB_URI` with the Atlas URI from **Connect**. Use an Atlas database user, URL-encode special characters in the password, and keep the real `.env` private. `MONGODB_DATABASE=emogo` is the database name.
 
-### Other setup steps
+Run the API:
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```powershell
+uvicorn main:app --reload
+```
 
-## Learn more
+Check `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/docs`. The collections and timestamp indexes are created when the backend starts.
 
-To learn more about developing your project with Expo, look at the following resources:
+The API accepts `POST /api/vlogs`, `POST /api/sentiments`, and `POST /api/gps`. Data is timestamped by the server in UTC. The public review and download page is `/export`; CSV and JSON files are at `/export/vlogs.csv`, `/export/sentiments.csv`, and `/export/gps.csv`.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## 2. Run the Expo app
 
-## Join the community
+Deploy the backend to a public HTTPS host first. Set `EXPO_PUBLIC_API_URL` to the backend base URL in `HW10/.env` (copy `.env.example` as a starting point), then from the Expo project directory:
 
-Join our community of developers creating universal apps.
+```powershell
+Set-Location "$HOME\Downloads\Code\Python\HW10"
+npm install
+npx expo start
+```
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Do not use `localhost` in the installed phone app. Do not put the MongoDB URI in Expo configuration; only the backend should connect to Atlas.
+
+## 3. Deploy the backend
+
+The repository includes `render.yaml` for a Render web service. Push the project to a GitHub repository, create a Render Blueprint from that repository, and enter the Atlas URI when Render asks for `MONGODB_URI`. The other service settings are in the Blueprint.
+
+After the service deploys, open its **Connect → Outbound** details in Render and add its listed outbound IP ranges to Atlas **Network Access**. Avoid leaving `0.0.0.0/0` enabled. Keep the database user limited to read/write access for the `emogo` database. Verify `https://YOUR-SERVICE.onrender.com/health`, then use `https://YOUR-SERVICE.onrender.com/export`.
+
+The `/export` page and record-submission APIs are intentionally unauthenticated for this class demo: anyone with the service URL can view/download records or submit new ones. Use only data that you have permission to share; GPS coordinates are sensitive. Do not treat this configuration as production-ready.
+
+## 4. Collect records and build an Android APK
+
+Submit at least three real test records for **each** type: vlogs, sentiments, and GPS. For each type, ensure the latest timestamp minus the earliest timestamp is greater than 12 hours. Start collecting early, use genuine test interactions, and check the timestamps on `/export`.
+
+From the Expo project directory, log in to EAS and configure the project:
+
+```powershell
+npx eas-cli@latest login
+npx eas-cli@latest build:configure
+```
+
+Set the public backend URL as a preview EAS environment variable, then create the APK:
+
+```powershell
+npx eas-cli@latest env:set --name EXPO_PUBLIC_API_URL --value https://YOUR-SERVICE.onrender.com --environment preview --visibility plaintext
+npx eas-cli@latest build --platform android --profile preview
+```
+
+`EXPO_PUBLIC_API_URL` is embedded in the app, so it must contain only the public API URL, never a secret.
+
+Test the EAS install link on an Android phone. Submit the APK link, the public `/export` URL, and a ZIP containing the source code. Exclude `.env`, credentials, and `node_modules`.
